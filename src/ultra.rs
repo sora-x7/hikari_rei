@@ -58,8 +58,8 @@ struct Thinker {
 }
 
 impl Thinker {
-    fn new(config: Config, queue: Vec<PieceKind>) -> Result<Self, String> {
-        let mut search = Search::new(config, Weights::default())?;
+    fn new(config: Config, weights: Weights, queue: Vec<PieceKind>) -> Result<Self, String> {
+        let mut search = Search::new(config, weights)?;
         // This precedes both the worker and the actual countdown clock.
         search.start(Board::default(), queue);
         let (tx, rx) = mpsc::channel();
@@ -647,6 +647,16 @@ pub fn run(
     countdown_ms: u64,
     output: &FilePath,
 ) -> Result<Json, String> {
+    run_with_weights(config, Weights::default(), seconds, countdown_ms, output)
+}
+
+pub fn run_with_weights(
+    config: Config,
+    weights: Weights,
+    seconds: u32,
+    countdown_ms: u64,
+    output: &FilePath,
+) -> Result<Json, String> {
     config.validate()?;
     if config.previews < 2 || config.previews > 12 {
         return Err("Ultra requires 2..=12 public pieces including the active piece".into());
@@ -660,7 +670,11 @@ pub fn run(
         .unwrap_or(FilePath::new("."));
     std::fs::create_dir_all(directory).map_err(|e| e.to_string())?;
     let mut game = Game::new(config.seed, 6.min(config.previews));
-    let thinker = Thinker::new(config.clone(), game.queue.iter().copied().collect())?;
+    let thinker = Thinker::new(
+        config.clone(),
+        weights,
+        game.queue.iter().copied().collect(),
+    )?;
     let countdown_start = Instant::now();
     let progress_path = directory.join("progress.json");
     save(
@@ -828,7 +842,12 @@ mod tests {
         let mut game = Game::new(7, 12);
         let current = *game.queue.front().unwrap();
         game.queue[1] = current;
-        let thinker = Thinker::new(config, game.queue.iter().copied().collect()).unwrap();
+        let thinker = Thinker::new(
+            config,
+            Weights::default(),
+            game.queue.iter().copied().collect(),
+        )
+        .unwrap();
         game.hold(&thinker).unwrap();
         assert!(game.hold_locked);
         assert_eq!(game.active.unwrap().kind, current);

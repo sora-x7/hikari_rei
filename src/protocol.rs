@@ -6,6 +6,7 @@ use crate::movegen::{Path, find_path};
 use crate::search::{Config, Search};
 use serde_json::{Value, json};
 use std::io::{self, BufRead, Write};
+use std::num::NonZeroUsize;
 use std::sync::{Arc, RwLock, mpsc};
 use std::thread;
 use std::time::Duration;
@@ -215,7 +216,12 @@ fn snapshot(search: &Search, position_id: u64, cache: &mut SnapshotCache) -> Val
         "board":search.board(),"queue":search.queue()})
 }
 
-fn worker(rx: mpsc::Receiver<Request>, published: Arc<RwLock<Value>>, mut search: Search) {
+fn worker(
+    rx: mpsc::Receiver<Request>,
+    published: Arc<RwLock<Value>>,
+    mut search: Search,
+    batches_per_move: Option<NonZeroUsize>,
+) {
     let mut running = false;
     let mut position_id = 0;
     let mut cache = SnapshotCache::default();
@@ -223,7 +229,7 @@ fn worker(rx: mpsc::Receiver<Request>, published: Arc<RwLock<Value>>, mut search
     loop {
         let request = if pending.is_some() {
             pending.take()
-        } else if running {
+        } else if running && batches_per_move.is_none() {
             match rx.try_recv() {
                 Ok(request) => Some(request),
                 Err(mpsc::TryRecvError::Empty) => None,
@@ -243,13 +249,15 @@ fn worker(rx: mpsc::Receiver<Request>, published: Arc<RwLock<Value>>, mut search
                     running = true;
                     // Materialize enough of the plan to represent an empty hold
                     // as a physical TBP move before publishing the initial state.
-                    for _ in 0..3 {
-                        search.search_step();
-                        if snapshot(&search, position_id, &mut cache)["moves"]
-                            .as_array()
-                            .is_some_and(|a| !a.is_empty())
-                        {
-                            break;
+                    if batches_per_move.is_none() {
+                        for _ in 0..3 {
+                            search.search_step();
+                            if snapshot(&search, position_id, &mut cache)["moves"]
+                                .as_array()
+                                .is_some_and(|a| !a.is_empty())
+                            {
+                                break;
+                            }
                         }
                     }
                     Ok(())
@@ -269,7 +277,16 @@ fn worker(rx: mpsc::Receiver<Request>, published: Arc<RwLock<Value>>, mut search
                     Ok(())
                 }
                 Action::Reveal(piece) => search.add_next_piece(piece),
-                Action::Publish => Ok(()),
+                Action::Publish => {
+                    if let Some(batches) = batches_per_move.filter(|_| running) {
+                        for _ in 0..batches.get() {
+                            if search.search_batch() == 0 {
+                                break;
+                            }
+                        }
+                    }
+                    Ok(())
+                }
                 Action::Stop => {
                     running = false;
                     search.pause();
@@ -302,15 +319,34 @@ fn worker(rx: mpsc::Receiver<Request>, published: Arc<RwLock<Value>>, mut search
 }
 
 pub fn run_tbp(config: Config, weights: Weights) -> Result<(), String> {
-    let info = json!({"type":"info","name":"Hikari Rust","version":env!("CARGO_PKG_VERSION"),"author":"SoRA_X7",
+    run(config, weights, None)
+}
+
+pub fn run_tbp_batched(
+    config: Config,
+    weights: Weights,
+    batches_per_move: NonZeroUsize,
+) -> Result<(), String> {
+    run(config, weights, Some(batches_per_move))
+}
+
+fn run(
+    config: Config,
+    weights: Weights,
+    batches_per_move: Option<NonZeroUsize>,
+) -> Result<(), String> {
+    let mut info = json!({"type":"info","name":"Hikari Rust","version":env!("CARGO_PKG_VERSION"),"author":"SoRA_X7",
         "features":["randomizer","move_info"],"reference_commit":crate::REFERENCE_COMMIT,"config":config});
+    if let Some(batches) = batches_per_move {
+        info["batches_per_move"] = json!(batches);
+    }
     let search = Search::new(config, weights)?;
     let published = Arc::new(RwLock::new(
         json!({"type":"suggestion","moves":[],"position_id":0}),
     ));
     let shared = published.clone();
     let (tx, rx) = mpsc::channel();
-    let handle = thread::spawn(move || worker(rx, shared, search));
+    let handle = thread::spawn(move || worker(rx, shared, search, batches_per_move));
     let result = (|| {
         let mut output = io::BufWriter::new(io::stdout().lock());
         send(&mut output, &info)?;

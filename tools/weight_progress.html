@@ -1,0 +1,899 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Hikari Rei · 学習モニター</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0b1019;
+    --panel: #111a28;
+    --inset: #0d1521;
+    --edge: #27384e;
+    --ink: #f1f5fc;
+    --muted: #a8bad0;
+    --green: #59dfae;
+    --purple: #bba7ff;
+    --amber: #ffc272;
+    --blue: #88c6ff;
+    --coral: #f18c91;
+    --mono: ui-monospace, "SF Mono", Consolas, monospace;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+
+  body {
+    margin: 0; min-height: 100vh; min-width: 0; color: var(--ink);
+    background: radial-gradient(ellipse at 45% -25rem, #184046 0, transparent 55rem), var(--bg);
+    font: 16px/1.6 system-ui, -apple-system, "Hiragino Sans", "Yu Gothic", sans-serif;
+  }
+
+  header, main { width: min(1280px, 100% - 3rem); margin-inline: auto; }
+  header { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 1rem; padding: 2rem 0 1.35rem; }
+  h1, h2, h3, p { margin: 0; }
+  h1 { font-size: clamp(1.8rem, 3.3vw, 2.65rem); line-height: 1.18; letter-spacing: -.045em; }
+  h2 { font-size: 1.26rem; letter-spacing: -.025em; }
+  h3 { font-size: 1rem; }
+  .brand { color: var(--green); }
+  .subtle { color: var(--muted); }
+  .small { font-size: .85rem; }
+  .mono { font: .85rem/1.45 var(--mono); font-variant-numeric: tabular-nums; }
+  .reading { text-align: end; }
+  .reading p { margin-top: .25rem; }
+  .run-choice { justify-content: flex-end; margin-bottom: .25rem; }
+  .status { display: inline-flex; align-items: center; gap: .55rem; color: var(--muted); font-weight: 650; }
+  .status::before { content: ""; width: .55rem; height: .55rem; border-radius: 50%; background: currentColor; }
+  .status[data-state="running"] { color: var(--green); }
+  .status[data-state="finished"] { color: var(--blue); }
+  .status[data-state="deadline"], .status[data-state="error"] { color: var(--amber); }
+
+  .metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .75rem; margin-bottom: 1rem; }
+  .metric { min-width: 0; padding: .8rem 1rem; background: var(--panel); border: 1px solid var(--edge); border-radius: .65rem; }
+  .metric strong { display: block; margin-block: .1rem; font: 650 clamp(1.2rem, 2.8vw, 1.8rem)/1.25 var(--mono); }
+  .metric .hint { min-height: 1.35rem; }
+  .section { border: 1px solid var(--edge); border-radius: .8rem; padding: 1rem 1.15rem; background: var(--panel); }
+  .section + .section { margin-top: 1rem; }
+  .section-heading, .detail-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .65rem 1rem; }
+  .section-heading { margin-bottom: .85rem; }
+  .actions { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
+  button, select { font: inherit; color: var(--ink); }
+  button, select { background: var(--inset); border: 1px solid var(--edge); border-radius: .4rem; padding: .35rem .65rem; }
+  button { cursor: pointer; }
+  button:hover, select:hover { border-color: #58748f; }
+  button:disabled { cursor: default; opacity: .55; }
+  button:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; }
+  button[aria-pressed="true"] { background: #1a3441; border-color: #4a9c9d; }
+  .badge { display: inline-flex; align-items: center; white-space: nowrap; background: #1d3041; color: #c7def1; padding: .05rem .42rem; border-radius: .26rem; font-size: .82rem; }
+  .badge.mutated { color: #ffe1b7; background: #513a23; }
+  .badge.crossed { color: #daccff; background: #30294e; }
+  .legend { display: flex; gap: .4rem 1rem; flex-wrap: wrap; align-items: center; margin: .2rem 0 .75rem; font-size: .86rem; color: var(--muted); }
+  .legend span { display: inline-flex; gap: .4rem; align-items: center; }
+  .swatch { display: inline-block; width: .68rem; height: .68rem; background: var(--color, var(--blue)); border-radius: .15rem; flex: none; }
+
+  .family { background: var(--inset); border: 1px solid var(--edge); border-radius: .55rem; padding: .85rem; min-width: 0; }
+  .columns { display: grid; grid-template-columns: minmax(9rem, .75fr) minmax(2.5rem, .65fr) minmax(13rem, 1.25fr); position: relative; gap: .35rem; align-items: stretch; isolation: isolate; }
+  .family .column { position: relative; z-index: 1; min-width: 0; }
+  .parents { grid-column: 1; }
+  .children { grid-column: 3; }
+  .column-title { margin-bottom: .5rem; font-size: .86rem; color: var(--muted); }
+  .nodes { display: grid; gap: .45rem; }
+  .parents .nodes { min-height: calc(100% - 1.8rem); align-content: space-evenly; }
+  .node { text-align: start; color: var(--ink); background: #142031; border: 1px solid #34465f; border-radius: .48rem; padding: .46rem .62rem; min-width: 0; }
+  .parent-node { border-inline-start: .28rem solid var(--origin); }
+  .parent-marker { color: var(--origin); font-weight: 750; }
+  .node-row { display: flex; align-items: center; gap: .25rem .55rem; flex-wrap: wrap; min-width: 0; }
+  .node-row strong { font-size: .93rem; }
+  .node-row .score-tag { margin-inline-start: auto; }
+  .node[aria-pressed="true"] { background: #173545; border-color: #54b1b4; box-shadow: 0 0 0 1px #54b1b4 inset; }
+  .strips { display: flex; gap: 2px; height: .38rem; margin-top: .28rem; max-width: 27rem; }
+  .strips i { min-width: 0; flex: 1; background: var(--origin); border-radius: .08rem; }
+  .strips i.mutated { flex: 1.15; background: var(--amber); box-shadow: 0 -.15rem var(--origin) inset; }
+  .strips.inherited { height: .22rem; }
+  .wires { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .blank { padding: 1.1rem .5rem; color: var(--muted); }
+  .gene-details { margin-top: .9rem; }
+  .detail-heading { margin-bottom: .6rem; }
+  .detail-heading p { margin-top: .15rem; }
+  .gene-legend { margin: .35rem 0 .65rem; }
+  .gene-table { max-height: 19.2rem; overflow: auto; border: 1px solid var(--edge); border-radius: .45rem; }
+  table { width: 100%; border-collapse: collapse; text-align: left; }
+  th, td { padding: .38rem .65rem; border-bottom: 1px solid var(--edge); }
+  th { position: sticky; top: 0; background: #192637; color: #d0def0; z-index: 1; font-weight: 620; white-space: nowrap; }
+  tr:last-child td { border-bottom: 0; }
+  .gene-row[data-change="true"] td:last-child { color: var(--amber); font-weight: 700; }
+  .gene-row td:first-child, .gene-row td:nth-child(3), .gene-row td:nth-child(4), .gene-row td:nth-child(5) { font-family: var(--mono); font-size: .86rem; }
+  .gene-table .swatch { margin-inline-end: .45rem; }
+  .panels { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1rem; margin-block: 1rem; }
+  .panels .section { margin: 0; min-width: 0; }
+  .plot { position: relative; height: 13rem; }
+  .trend { width: 100%; height: 100%; display: block; }
+  .plot-empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); }
+  .holdout { margin-top: .8rem; padding-top: .8rem; border-top: 1px solid var(--edge); }
+  .holdout-header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .25rem .8rem; }
+  .holdout-rate { color: var(--green); font-weight: 700; font-variant-numeric: tabular-nums; }
+  .holdout-bar { display: flex; height: .64rem; margin: .55rem 0 .4rem; overflow: hidden; background: var(--edge); border-radius: .18rem; }
+  .holdout-bar span { flex: 0 0 0; }
+  .holdout-wins { background: var(--green); }
+  .holdout-losses { background: var(--coral); }
+  .holdout-draws { background: var(--blue); }
+  .holdout .legend { margin-bottom: .3rem; }
+  .games { overflow-x: auto; }
+  .games table { white-space: nowrap; font-size: .9rem; }
+  .games [data-outcome="win"] { color: var(--green); }
+  .games [data-outcome="lose"] { color: var(--coral); }
+  .error { margin: .6rem 0 1rem; padding: .55rem .75rem; border: 1px solid #87633c; border-radius: .4rem; color: #ffdcaa; background: #3b2d21; }
+  .workload { overflow-x: auto; }
+  .workload table { font-size: .87rem; min-width: 26rem; }
+  .workload td:not(:first-child) { font-family: var(--mono); }
+  .workload td.metric-highlight { color: var(--green); }
+  footer { padding: .8rem 0 2rem; color: var(--muted); font-size: .87rem; }
+  [hidden] { display: none !important; }
+
+  @media (max-width: 860px) {
+    .panels { grid-template-columns: minmax(0, 1fr); }
+  }
+
+  @media (max-width: 740px) {
+    .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+
+  @media (max-width: 620px) {
+    header, main { width: calc(100% - 1rem); }
+    header { padding-top: 1.25rem; align-items: start; }
+    .reading { text-align: start; }
+    .run-choice { justify-content: flex-start; }
+    .metrics { gap: .45rem; }
+    .metric { padding: .55rem .65rem; }
+    .section { padding: .75rem; }
+    .family { padding: .45rem; }
+    .columns { grid-template-columns: minmax(4.4rem, .9fr) minmax(.95rem, .35fr) minmax(7rem, 1.6fr); gap: .2rem; }
+    .node { padding: .32rem .36rem; }
+    .node .mono { font-size: .72rem; }
+    .node-row { gap: .15rem .34rem; }
+    .node-row strong { font-size: .85rem; }
+    .node-row .score-tag { margin-inline-start: 0; }
+    .gene-table th, .gene-table td { padding: .3rem .4rem; }
+    .gene-table table { min-width: 25rem; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1><span class="brand">Hikari Rei</span> 学習モニター</h1>
+    <p class="subtle">自己対戦で進化する評価重み</p>
+  </div>
+  <div class="reading">
+    <div id="run-choice" class="actions run-choice" hidden>
+      <label for="run-select" class="small">学習の種類</label>
+      <select id="run-select" class="small"></select>
+    </div>
+    <span id="status" class="status" data-state="loading" role="status">接続中</span>
+    <p id="updated" class="small subtle"></p>
+  </div>
+</header>
+<main>
+  <p id="connection-error" class="error" role="alert" hidden></p>
+  <section class="metrics" aria-label="学習の現在地">
+    <div class="metric">
+      <div id="metric-generation-label" class="subtle small">進行中の世代</div>
+      <strong id="metric-generation">—</strong>
+      <div id="metric-phase" class="subtle small hint"></div>
+    </div>
+    <div class="metric">
+      <div class="subtle small">記録済み対戦</div>
+      <strong id="metric-games">—</strong>
+      <div id="metric-generation-games" class="subtle small hint"></div>
+    </div>
+    <div class="metric">
+      <div class="subtle small">最良の検証スコア</div>
+      <strong id="metric-best">—</strong>
+      <div id="metric-best-detail" class="subtle small hint"></div>
+    </div>
+    <div class="metric">
+      <div class="subtle small">終了予定まで</div>
+      <strong id="metric-deadline">—</strong>
+      <div id="metric-deadline-date" class="subtle small hint"></div>
+    </div>
+  </section>
+
+  <section class="section" aria-labelledby="family-title">
+    <div class="section-heading">
+      <div>
+        <h2 id="family-title">世代の家系図</h2>
+        <p id="family-caption" class="small subtle">子を選ぶと、継いだ重みと突然変異を確認できます。</p>
+      </div>
+      <div class="actions">
+        <label for="generation-select" class="small">世代</label>
+        <select id="generation-select" disabled><option>—</option></select>
+        <button id="latest-generation" class="small" disabled>最新</button>
+      </div>
+    </div>
+    <div class="legend">
+      <span><i class="swatch" style="--color: var(--green)"></i><i class="swatch" style="--color: var(--purple)"></i> 親ごとの色（A、B…）</span>
+      <span><i class="swatch" style="--color: var(--amber)"></i> 値が変わった重み</span>
+      <span class="subtle">短冊1本が重み1項目</span>
+    </div>
+    <div class="family">
+      <p id="family-empty" class="blank">家系データを読み込んでいます。</p>
+      <div id="family-graph" class="columns" hidden>
+        <canvas id="family-wires" class="wires" aria-hidden="true"></canvas>
+        <div class="column parents">
+          <h3 class="column-title">親の候補</h3>
+          <div id="parent-nodes" class="nodes"></div>
+        </div>
+        <div class="column children">
+          <h3 class="column-title">今世代の候補</h3>
+          <div id="child-nodes" class="nodes" aria-label="候補の詳細を表示"></div>
+        </div>
+      </div>
+    </div>
+    <div id="gene-details" class="gene-details" hidden>
+      <div class="detail-heading">
+        <div>
+          <h3 id="detail-title">候補の重み</h3>
+          <p id="detail-caption" class="small subtle"></p>
+        </div>
+        <div class="actions" aria-label="表示する重み">
+          <button id="changed-genes" class="small" aria-pressed="true">突然変異のみ</button>
+          <button id="all-genes" class="small" aria-pressed="false">すべての重み</button>
+        </div>
+      </div>
+      <div id="detail-origins" class="legend gene-legend"></div>
+      <p id="gene-empty" class="blank" hidden></p>
+      <div id="gene-table" class="gene-table" tabindex="0" aria-label="重みの変更">
+        <table>
+          <thead><tr><th scope="col">重み</th><th scope="col">交叉元</th><th scope="col">変異前</th><th scope="col">変異後</th><th scope="col">増減</th></tr></thead>
+          <tbody id="gene-rows"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <div class="panels">
+    <section class="section" aria-labelledby="trend-title">
+      <div class="section-heading">
+        <div><h2 id="trend-title">検証スコアの推移</h2><p class="small subtle">元の重みとの対戦。引き分けは0.5勝換算</p></div>
+      </div>
+      <div class="plot">
+        <canvas id="trend" class="trend" role="img" aria-label="世代ごとの検証スコア"></canvas>
+        <p id="trend-empty" class="plot-empty">検証が完了すると表示されます。</p>
+      </div>
+      <section id="holdout" class="holdout" aria-labelledby="holdout-title" hidden>
+        <div class="holdout-header">
+          <h3 id="holdout-title">未使用シードでの最終評価</h3>
+          <span id="holdout-rate" class="holdout-rate"></span>
+        </div>
+        <p id="holdout-progress" class="small subtle" aria-live="polite"></p>
+        <div id="holdout-bar" class="holdout-bar" aria-hidden="true">
+          <span class="holdout-wins"></span><span class="holdout-losses"></span><span class="holdout-draws"></span>
+        </div>
+        <div id="holdout-counts" class="legend"></div>
+        <p id="holdout-settings" class="small subtle"></p>
+      </section>
+    </section>
+
+    <section class="section" aria-labelledby="workload-title">
+      <div class="section-heading">
+        <div><h2 id="workload-title">着手ごとの探索量</h2><p id="workload-info" class="small subtle">直近の対戦</p></div>
+        <div class="actions">
+          <label class="small" for="workload-select">指標</label>
+          <select id="workload-select" class="small">
+            <option value="generated">生成候補</option>
+            <option value="expanded">展開葉</option>
+            <option value="live_nodes">保持ノード</option>
+          </select>
+        </div>
+      </div>
+      <p id="workload-empty" class="blank">探索量を記録した対戦を待っています。</p>
+      <div id="workload-table" class="workload" hidden>
+        <table>
+          <thead><tr><th scope="col">プレイヤー</th><th scope="col">中央値</th><th scope="col">90%点</th><th scope="col">最大</th><th scope="col">100万以上</th><th scope="col">1,000万以上</th></tr></thead>
+          <tbody id="workload-rows"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <section class="section" aria-labelledby="results-title">
+    <div class="section-heading">
+      <div><h2 id="results-title">直近の自己対戦</h2><p class="small subtle">勝・負・分は対戦カードの先頭候補から見た成績</p></div>
+      <span id="settings" class="subtle small"></span>
+    </div>
+    <div id="recent-games" class="games"></div>
+  </section>
+  <footer>10秒ごとに更新 · 日時は日本時間</footer>
+</main>
+<script>
+'use strict';
+
+const $ = id => document.getElementById(id);
+const format = new Intl.NumberFormat('ja-JP');
+const compact = new Intl.NumberFormat('ja-JP', { notation: 'compact', maximumFractionDigits: 1 });
+const dateFormat = new Intl.DateTimeFormat('ja-JP', {
+  timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', hour: '2-digit',
+  minute: '2-digit', hour12: false,
+});
+const phases = { baseline: '元の重みと比較', league: '候補同士の対戦', validation: '最良候補の検証' };
+const statuses = { running: '学習中', finished: '学習終了', deadline: '終了予定時刻を経過' };
+const parentKinds = { baseline: '元の重み', champion: '最良候補', elite: '上位候補' };
+const palette = ['#59dfae', '#bba7ff', '#88c6ff', '#f38fbd', '#e8d473', '#f3a791'];
+const displayName = { hikari: '候補側', main: '対戦相手' };
+const value = number => number === null || number === undefined ? '—' : format.format(number);
+const percent = number => Number.isFinite(number) ? (number * 100).toFixed(1) + '%' : '—';
+const shortId = id => id?.slice(0, 8) ?? '—';
+const refreshMs = 10000;
+
+let progress;
+let lineage;
+let followLatest = true;
+let generation;
+let selectedChild;
+let changedOnly = true;
+let lineageToken = 0;
+let progressToken = 0;
+let refreshTimer;
+let parentColors = new Map();
+let parentMarkers = new Map();
+let run = new URLSearchParams(location.search).get('run') ?? 'continuous';
+
+function el(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+
+async function json(path) {
+  const response = await fetch(path, { cache: 'no-store' });
+  if (!response.ok) throw new Error('HTTP ' + response.status);
+  return response.json();
+}
+
+function api(name, parameters = {}) {
+  const query = new URLSearchParams({ run, ...parameters });
+  return '/api/' + name + '?' + query;
+}
+
+function setStatus(state, label) {
+  const target = $('status');
+  target.dataset.state = state;
+  target.textContent = label;
+}
+
+function updateDeadline() {
+  if (!progress?.deadline) {
+    $('metric-deadline').textContent = '—';
+    $('metric-deadline-date').textContent = '';
+    return;
+  }
+  const deadline = new Date(progress.deadline);
+  if (Number.isNaN(deadline.getTime())) return;
+  const minutes = Math.max(0, Math.ceil((deadline.getTime() - Date.now()) / 60000));
+  const hours = Math.floor(minutes / 60);
+  $('metric-deadline').textContent = progress.status === 'finished'
+    ? '終了' : minutes <= 0 ? '期限到達' : hours ? hours + '時間' + (minutes % 60) + '分' : minutes + '分';
+  $('metric-deadline-date').textContent = dateFormat.format(deadline) + ' JST';
+}
+
+function updateMetrics() {
+  const latestRound = progress.rounds?.at(-1);
+  const activeMatches = (progress.rounds ?? []).filter(round => round.generation === progress.generation)
+    .reduce((count, round) => count + (round.games?.length ?? 0), 0);
+  const lastValidated = progress.history?.at(-1);
+  setStatus(progress.status, statuses[progress.status] ?? progress.status);
+  if (progress.last_updated) {
+    const stamp = new Date(progress.last_updated);
+    $('updated').textContent = Number.isNaN(stamp.getTime()) ? '' : 'ログ更新 ' + dateFormat.format(stamp);
+  } else $('updated').textContent = '';
+  $('metric-generation').textContent = progress.generation ? '第' + value(progress.generation) + '世代' : '—';
+  $('metric-generation-label').textContent = progress.status === 'finished' ? '最終世代' : '進行中の世代';
+  $('metric-phase').textContent = progress.status === 'finished'
+    ? '完了 ' + value(progress.completed_generations) + '世代'
+    : latestRound?.generation === progress.generation
+      ? (phases[latestRound.phase] ?? latestRound.phase) + 'の結果を記録'
+      : '完了 ' + value(progress.completed_generations) + '世代';
+  $('metric-games').textContent = value(progress.total_games);
+  $('metric-generation-games').textContent = activeMatches > 0
+    ? '今世代の表示分 ' + value(activeMatches) + '試合' : '';
+  $('metric-best').textContent = percent(lastValidated?.validation_score);
+  $('metric-best-detail').textContent = lastValidated ? '第' + value(lastValidated.generation) + '世代終了時' : '検証待ち';
+  const settings = progress.settings ?? {};
+  const method = settings.realtime_fitness ? '連続探索' : settings.batches_per_move ? '固定探索量' : '';
+  $('settings').textContent = [
+    method,
+    settings.threads ? '片側 ' + value(settings.threads) + 'ワーカー' : '',
+    settings.jobs ? value(settings.jobs) + '試合を並列' : '',
+    settings.max_nodes ? '保持上限 ' + compact.format(settings.max_nodes) + 'ノード' : '',
+  ].filter(Boolean).join(' / ');
+  updateDeadline();
+}
+
+function updateRunOptions() {
+  const runs = progress.runs ?? [];
+  const select = $('run-select');
+  $('run-choice').hidden = runs.length < 2;
+  if (!runs.length) return;
+  const signature = JSON.stringify(runs);
+  if (select.dataset.options !== signature) {
+    select.replaceChildren(...runs.map(item => {
+      const option = el('option', item.label);
+      option.value = item.id;
+      return option;
+    }));
+    select.dataset.options = signature;
+  }
+  select.value = progress.run ?? run;
+}
+
+function parentColor(id) {
+  if (!parentColors.has(id)) parentColors.set(id, palette[parentColors.size % palette.length]);
+  return parentColors.get(id);
+}
+
+function childLabel(child, index) {
+  if (child.kind === 'champion') return '最良候補を継承';
+  if (child.kind === 'elite') return '上位候補を継承';
+  return '子 ' + (index + 1);
+}
+
+function changeCount(child) {
+  return child.genes.filter(gene => gene.before !== gene.after).length;
+}
+
+function childIsCrossed(child) {
+  return new Set(child.genes.map(gene => child.parents[gene.origin])).size > 1;
+}
+
+function swatch(color) {
+  const marker = el('i', undefined, 'swatch');
+  marker.style.setProperty('--color', color);
+  marker.setAttribute('aria-hidden', 'true');
+  return marker;
+}
+
+function swatchText(color, label) {
+  const item = el('span');
+  item.append(swatch(color), document.createTextNode(label));
+  return item;
+}
+
+function parentName(id) {
+  const result = lineage?.parents.find(parent => parent.id === id);
+  return result ? (parentKinds[result.kind] ?? result.kind) : '親';
+}
+
+function strip(child) {
+  const strip = el('span', undefined, 'strips' + (child.genes.length ? '' : ' inherited'));
+  strip.setAttribute('aria-hidden', 'true');
+  const cells = child.genes.length ? child.genes : [{ origin: 0 }];
+  for (const gene of cells) {
+    const marker = el('i');
+    const id = child.parents[gene.origin];
+    marker.style.setProperty('--origin', parentColor(id));
+    if (gene.before !== gene.after) marker.classList.add('mutated');
+    if (gene.name) marker.title = gene.name + ' · 親 ' + (parentMarkers.get(id) ?? '—')
+      + (gene.before !== gene.after ? ' · 変異 ' + value(gene.before) + ' → ' + value(gene.after) : '');
+    strip.append(marker);
+  }
+  return strip;
+}
+
+function resultFor(child) {
+  const raw = lineage?.results?.[child.id];
+  if (!raw) return null;
+  const record = raw.wld ?? raw.baseline_wld ?? raw;
+  return Array.isArray(record) && record.length === 3 ? record : null;
+}
+
+function drawFamily() {
+  const graph = $('family-graph');
+  if (graph.hidden || !lineage) return;
+  const bounds = graph.getBoundingClientRect();
+  const canvas = $('family-wires');
+  const ctx = canvasContext(canvas, bounds.width, bounds.height);
+  if (!ctx) return;
+
+  const parents = new Map(Array.from($('parent-nodes').children, node => [node.dataset.id, node]));
+  const children = Array.from($('child-nodes').children);
+
+  for (const [index, child] of lineage.children.entries()) {
+    const target = children[index]?.getBoundingClientRect();
+    if (!target) continue;
+    const sources = new Set(child.genes.length
+      ? child.genes.map(gene => child.parents[gene.origin])
+      : child.parents);
+    const active = child.id === selectedChild;
+    const weights = child.genes.length || 1;
+    for (const [lineIndex, id] of Array.from(sources).entries()) {
+      const source = parents.get(id)?.getBoundingClientRect();
+      if (!source) continue;
+      const x0 = source.right - bounds.left;
+      const y0 = (source.top + source.bottom) / 2 - bounds.top;
+      const x1 = target.left - bounds.left;
+      const y1 = (target.top + target.bottom) / 2 - bounds.top + (lineIndex - (sources.size - 1) / 2) * 6;
+      const bend = (x1 - x0) * .48;
+      const contributed = child.genes.filter(gene => child.parents[gene.origin] === id).length || 1;
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.bezierCurveTo(x0 + bend, y0, x1 - bend, y1, x1, y1);
+      ctx.strokeStyle = parentColor(id);
+      ctx.globalAlpha = active ? .96 : .32;
+      ctx.lineWidth = (active ? 1.8 : .8) + 2 * contributed / weights;
+      ctx.stroke();
+    }
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawGraph(next) {
+  lineage = next;
+  $('family-empty').hidden = true;
+  $('family-graph').hidden = false;
+  $('family-caption').textContent = '第' + value(next.generation) + '世代 · '
+    + (next.children.some(childIsCrossed)
+      ? '子を選ぶと、親由来の重みと突然変異を確認できます。'
+      : 'この世代の子はそれぞれ1つの親候補の重みを継いでいます。');
+  parentColors = new Map(next.parents.map((parent, index) => [parent.id, palette[index % palette.length]]));
+  parentMarkers = new Map(next.parents.map((parent, index) => [parent.id, String.fromCharCode(65 + index)]));
+  $('parent-nodes').replaceChildren(...next.parents.map(parent => {
+    const block = el('div', undefined, 'node parent-node');
+    block.dataset.id = parent.id;
+    block.style.setProperty('--origin', parentColor(parent.id));
+    const row = el('div', undefined, 'node-row');
+    row.append(el('span', parentMarkers.get(parent.id), 'parent-marker mono'),
+      el('strong', parentKinds[parent.kind] ?? parent.kind), el('span', shortId(parent.id), 'mono subtle'));
+    block.append(row);
+    return block;
+  }));
+  let childIndex = 0;
+  const focused = $('child-nodes').contains(document.activeElement) ? document.activeElement.dataset.id : null;
+  const buttons = next.children.map(child => {
+    const position = child.kind === 'child' ? childIndex++ : childIndex;
+    const count = changeCount(child);
+    const crossed = childIsCrossed(child);
+    const button = el('button', undefined, 'node child-node');
+    button.type = 'button';
+    button.dataset.id = child.id;
+    button.dataset.label = childLabel(child, position);
+    button.setAttribute('aria-pressed', 'false');
+    const row = el('span', undefined, 'node-row');
+    row.append(el('strong', button.dataset.label), el('span', shortId(child.id), 'mono subtle'));
+    if (crossed) row.append(el('span', '交叉', 'badge crossed'));
+    if (count) row.append(el('span', '変異 ' + count, 'badge mutated'));
+    const record = resultFor(child);
+    if (record) {
+      const tally = el('span', record.join('–'), 'badge score-tag mono');
+      tally.title = '元の重みと比較 · ' + record[0] + '勝 ' + record[1] + '敗 ' + record[2] + '分';
+      tally.setAttribute('aria-label', tally.title);
+      row.append(tally);
+    }
+    button.append(row, strip(child));
+    button.addEventListener('click', () => selectChild(child.id));
+    return button;
+  });
+  $('child-nodes').replaceChildren(...buttons);
+  if (focused) buttons.find(button => button.dataset.id === focused)?.focus({ preventScroll: true });
+  const chosen = next.children.find(child => child.id === selectedChild)
+    ?? next.children.find(child => childIsCrossed(child) && changeCount(child))
+    ?? next.children.find(child => changeCount(child))
+    ?? next.children[0];
+  if (chosen) selectChild(chosen.id);
+  else $('gene-details').hidden = true;
+}
+
+function selectChild(id) {
+  selectedChild = id;
+  for (const node of $('child-nodes').children) node.setAttribute('aria-pressed', String(node.dataset.id === id));
+  drawGenes();
+  drawFamily();
+}
+
+function drawGenes() {
+  const chosen = lineage?.children.find(child => child.id === selectedChild);
+  const detail = $('gene-details');
+  detail.hidden = !chosen;
+  if (!chosen) return;
+  const button = Array.from($('child-nodes').children).find(node => node.dataset.id === selectedChild);
+  const count = changeCount(chosen);
+  const sources = Array.from(new Set(chosen.parents));
+  $('detail-title').textContent = button.dataset.label + ' · ' + shortId(chosen.id);
+  $('detail-caption').textContent = chosen.genes.length
+    ? value(chosen.genes.length) + '項目中 ' + value(count) + '項目が変異'
+    : '親から重みをそのまま継承';
+  $('detail-origins').replaceChildren(...sources.map(id =>
+    swatchText(parentColor(id), (parentMarkers.get(id) ?? '—') + ' ' + parentName(id) + ' ' + shortId(id))));
+  $('changed-genes').setAttribute('aria-pressed', String(changedOnly));
+  $('all-genes').setAttribute('aria-pressed', String(!changedOnly));
+  $('all-genes').disabled = !chosen.genes.length;
+  $('changed-genes').disabled = !chosen.genes.length;
+
+  const genes = changedOnly ? chosen.genes.filter(gene => gene.before !== gene.after) : chosen.genes;
+  $('gene-table').hidden = genes.length === 0;
+  $('gene-empty').hidden = genes.length > 0;
+  $('gene-empty').textContent = chosen.genes.length ? '値が変わった重みはありません。' : 'この候補に交叉と突然変異はありません。';
+  $('gene-rows').replaceChildren(...genes.map(gene => {
+    const row = el('tr', undefined, 'gene-row');
+    const difference = gene.after - gene.before;
+    row.dataset.change = gene.before !== gene.after;
+    const originId = chosen.parents[gene.origin];
+    const origin = el('td');
+    origin.append(swatch(parentColor(originId)),
+      document.createTextNode((parentMarkers.get(originId) ?? '—') + ' · ' + shortId(originId)));
+    row.append(el('td', gene.name), origin, el('td', value(gene.before)),
+      el('td', value(gene.after)), el('td', Number.isFinite(difference) ? (difference > 0 ? '+' : '') + value(difference) : '—'));
+    return row;
+  }));
+}
+
+function emptyGraph(label) {
+  $('family-empty').textContent = label;
+  $('family-empty').hidden = false;
+  $('family-graph').hidden = true;
+  $('gene-details').hidden = true;
+}
+
+function updateGenerationOptions() {
+  const generations = [...new Set(progress.lineage_generations ?? [])].sort((a, b) => a - b);
+  const select = $('generation-select');
+  if (generations.length === 0) {
+    select.replaceChildren(el('option', '—'));
+    select.disabled = true;
+    $('latest-generation').disabled = true;
+    emptyGraph('最初の世代の重みが作られると、家系図が表示されます。');
+    return;
+  }
+  if (!generations.includes(generation) || followLatest) generation = generations.at(-1);
+  if (generations.join(',') !== select.dataset.options) {
+    select.replaceChildren(...generations.map(number => {
+      const option = el('option', '第' + value(number) + '世代');
+      option.value = number;
+      return option;
+    }));
+    select.dataset.options = generations.join(',');
+  }
+  select.value = generation;
+  select.disabled = false;
+  $('latest-generation').disabled = followLatest;
+  loadLineage();
+}
+
+async function loadLineage({ reset = false } = {}) {
+  const token = ++lineageToken;
+  if (reset) emptyGraph('家系データを読み込んでいます。');
+  try {
+    const next = await json(api('lineage', { generation }));
+    if (token !== lineageToken) return;
+    if (!next.children || !next.parents) throw new Error('家系データがありません');
+    const matches = JSON.stringify(next) === JSON.stringify(lineage);
+    if (!matches || $('family-graph').hidden) drawGraph(next);
+  } catch (error) {
+    if (token !== lineageToken) return;
+    if (lineage?.generation !== generation || reset) emptyGraph('この世代の家系データはまだ取得できません。');
+    console.warn(error);
+  }
+}
+
+function canvasContext(canvas, width, height) {
+  if (width < 1 || height < 1) return null;
+  const scale = Math.min(window.devicePixelRatio || 1, 3);
+  canvas.width = Math.ceil(width * scale);
+  canvas.height = Math.ceil(height * scale);
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  return ctx;
+}
+
+function drawTrend() {
+  const rows = (progress?.history ?? []).filter(row => Number.isFinite(row.validation_score));
+  const canvas = $('trend');
+  $('trend-empty').hidden = rows.length > 0;
+  const { width, height } = canvas.getBoundingClientRect();
+  const ctx = canvasContext(canvas, width, height);
+  if (!ctx || rows.length === 0) {
+    canvas.setAttribute('aria-label', '世代ごとの検証スコア');
+    return;
+  }
+  const { left, right, top, bottom } = { left: 46, right: width - 15, top: 13, bottom: height - 25 };
+  if (right <= left) return;
+  const x = index => rows.length === 1 ? (left + right) / 2 : left + (right - left) * index / (rows.length - 1);
+  const y = score => bottom - score * (bottom - top);
+  ctx.font = '12px system-ui';
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'right';
+  ctx.fillStyle = '#a8bad0';
+  for (const point of [0, .25, .5, .75, 1]) {
+    ctx.beginPath();
+    ctx.setLineDash(point === .5 ? [4, 4] : []);
+    ctx.strokeStyle = point === .5 ? '#7990aa' : '#31425a';
+    ctx.moveTo(left, y(point));
+    ctx.lineTo(right, y(point));
+    ctx.stroke();
+    ctx.fillText((point * 100) + '%', left - 8, y(point));
+  }
+  ctx.setLineDash([]);
+  ctx.beginPath();
+  rows.forEach((row, index) => {
+    if (index === 0) ctx.moveTo(x(index), y(row.validation_score));
+    else ctx.lineTo(x(index), y(row.validation_score));
+  });
+  ctx.lineWidth = 2.3;
+  ctx.strokeStyle = '#59dfae';
+  ctx.stroke();
+  const labels = new Set([0, Math.floor((rows.length - 1) / 2), rows.length - 1]);
+  rows.forEach((row, index) => {
+    ctx.beginPath();
+    ctx.arc(x(index), y(row.validation_score), row.promoted ? 4.3 : 2.6, 0, Math.PI * 2);
+    ctx.fillStyle = row.promoted ? '#59dfae' : '#a8bad0';
+    ctx.fill();
+    if (labels.has(index)) {
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#a8bad0';
+      ctx.fillText(String(row.generation) + '世代', x(index), height - 9);
+    }
+  });
+  canvas.setAttribute('aria-label', '検証スコア。第' + rows.at(-1).generation + '世代 ' + percent(rows.at(-1).validation_score));
+}
+
+function drawHoldout() {
+  const evaluation = progress?.holdout;
+  $('holdout').hidden = !evaluation;
+  if (!evaluation) return;
+  $('holdout-rate').textContent = '勝率 ' + percent(evaluation.hikari_win_rate);
+  const count = evaluation.games;
+  const expected = evaluation.expected_games;
+  const report = value(count) + ' / ' + value(expected) + ' 試合'
+    + (Number.isFinite(expected) && expected > 0 && count >= expected ? ' 完了' : '');
+  if ($('holdout-progress').textContent !== report) $('holdout-progress').textContent = report;
+  const segments = [
+    [evaluation.hikari_wins, '#59dfae', '勝'],
+    [evaluation.main_wins, '#f18c91', '敗'],
+    [evaluation.draws, '#88c6ff', '分'],
+  ];
+  const bar = $('holdout-bar');
+  bar.hidden = !count;
+  for (const [index, [games]] of segments.entries()) {
+    bar.children[index].style.flexBasis = count ? (100 * games / count) + '%' : '0%';
+  }
+  $('holdout-counts').replaceChildren(...segments.map(([games, color, label]) =>
+    swatchText(color, value(games) + label)));
+  $('holdout-settings').textContent = [
+    evaluation.seconds ? '1試合 最大' + value(evaluation.seconds) + '秒' : '',
+    evaluation.threads ? '片側 ' + value(evaluation.threads) + 'ワーカー' : '',
+    evaluation.jobs > 1 ? value(evaluation.jobs) + '試合同時' : '',
+    '引き分けを含む全試合に対する勝ち数',
+  ].filter(Boolean).join(' · ');
+}
+
+function matches() {
+  return (progress?.rounds ?? []).flatMap(round =>
+    (round.games ?? []).map(game => ({ ...game, phase: round.phase, generation: round.generation, profiles: round.profiles })));
+}
+
+function drawWorkload() {
+  const field = $('workload-select').value;
+  const game = matches().findLast(game => game.players?.some(player => player.search_per_suggestion?.[field]));
+  $('workload-empty').hidden = Boolean(game);
+  $('workload-table').hidden = !game;
+  const tips = {
+    generated: '前回の着手要求から生成した候補。重複を統合する前の数',
+    expanded: '前回の着手要求から展開した葉',
+    live_nodes: '着手要求時に探索グラフに保持したノード',
+  };
+  $('workload-info').textContent = game
+    ? '第' + value(game.generation) + '世代の直近1試合 · ' + tips[field]
+    : '直近の対戦';
+  if (!game) return;
+  $('workload-rows').replaceChildren(...game.players.map(player => {
+    const stat = player.search_per_suggestion?.[field] ?? {};
+    const name = displayName[player.name] ?? player.name;
+    const row = el('tr');
+    row.append(el('td', name));
+    for (const key of ['median', 'p90', 'max', 'at_least_1m', 'at_least_10m']) {
+      const cell = el('td', value(stat[key]));
+      if (key.startsWith('at_least_') && stat[key] > 0) cell.classList.add('metric-highlight');
+      row.append(cell);
+    }
+    return row;
+  }));
+}
+
+function drawRounds() {
+  const rounds = (progress?.rounds ?? []).slice(-7).reverse();
+  const recent = $('recent-games');
+  if (!rounds.length) {
+    recent.replaceChildren(el('p', '対戦結果を待っています。', 'blank'));
+    return;
+  }
+  const table = el('table');
+  const head = el('thead');
+  const row = el('tr');
+  for (const label of ['世代', '対戦', '候補', '相手', '勝', '負', '分']) {
+    const cell = el('th', label);
+    cell.scope = 'col';
+    row.append(cell);
+  }
+  head.append(row);
+  const body = el('tbody');
+  for (const round of rounds) {
+    const [win, loss, draw] = round.wld ?? [];
+    const entry = el('tr');
+    const [candidate, opponent] = round.profiles ?? [];
+    const text = [round.generation, phases[round.phase] ?? round.phase, shortId(candidate), shortId(opponent), win, loss, draw];
+    for (const [index, item] of text.entries()) {
+      const cell = el('td', typeof item === 'number' ? value(item) : item ?? '—', index >= 2 ? 'mono' : '');
+      if (index === 4 && win > 0) cell.dataset.outcome = 'win';
+      if (index === 5 && loss > 0) cell.dataset.outcome = 'lose';
+      entry.append(cell);
+    }
+    body.append(entry);
+  }
+  table.append(head, body);
+  recent.replaceChildren(table);
+}
+
+async function refresh() {
+  const token = ++progressToken;
+  clearTimeout(refreshTimer);
+  try {
+    const next = await json(api('progress'));
+    if (token !== progressToken) return;
+    progress = next;
+    $('connection-error').hidden = true;
+    updateRunOptions();
+    updateMetrics();
+    updateGenerationOptions();
+    drawTrend();
+    drawHoldout();
+    drawWorkload();
+    drawRounds();
+  } catch (error) {
+    if (token !== progressToken) return;
+    setStatus('error', '接続待ち');
+    const note = $('connection-error');
+    note.hidden = false;
+    note.textContent = location.protocol === 'file:'
+      ? '学習ログの表示にはローカルの進捗サーバーからページを開いてください。'
+      : progress ? 'ログの取得に失敗しました。前回取得したデータを表示しています。'
+      : '学習ログに接続できません。10秒後に再試行します。';
+    console.warn(error);
+  } finally {
+    if (token === progressToken) refreshTimer = setTimeout(refresh, refreshMs);
+  }
+}
+
+$('generation-select').addEventListener('change', event => {
+  followLatest = false;
+  generation = Number(event.target.value);
+  $('latest-generation').disabled = false;
+  loadLineage({ reset: true });
+});
+$('latest-generation').addEventListener('click', () => {
+  followLatest = true;
+  updateGenerationOptions();
+});
+$('run-select').addEventListener('change', event => {
+  run = event.target.value;
+  const url = new URL(location.href);
+  url.searchParams.set('run', run);
+  history.replaceState(null, '', url);
+  ++lineageToken;
+  lineage = undefined;
+  generation = undefined;
+  selectedChild = undefined;
+  followLatest = true;
+  emptyGraph('家系データを読み込んでいます。');
+  refresh();
+});
+$('changed-genes').addEventListener('click', () => { changedOnly = true; drawGenes(); });
+$('all-genes').addEventListener('click', () => { changedOnly = false; drawGenes(); });
+$('workload-select').addEventListener('change', drawWorkload);
+new ResizeObserver(drawFamily).observe($('family-graph'));
+new ResizeObserver(drawTrend).observe($('trend'));
+setInterval(updateDeadline, 15000);
+refresh();
+</script>
+</body>
+</html>

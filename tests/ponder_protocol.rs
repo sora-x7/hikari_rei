@@ -14,11 +14,15 @@ impl Engine {
         Self::with_workers_and_limit(2, 200_000)
     }
     fn with_workers_and_limit(threads: usize, max_nodes: usize) -> Self {
+        Self::with_options(threads, max_nodes, &[])
+    }
+    fn with_options(threads: usize, max_nodes: usize, options: &[&str]) -> Self {
         let mut child = Command::new(env!("CARGO_BIN_EXE_hikari_rei"))
             .args(["tbp", "--threads"])
             .arg(threads.to_string())
             .arg("--max-nodes")
             .arg(max_nodes.to_string())
+            .args(options)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -68,6 +72,23 @@ impl Drop for Engine {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+#[test]
+fn fixed_batch_suggestions_are_reproducible_and_stop_freezes_search() {
+    let start = json!({"type":"start", "board":[],
+        "queue":["T","O","I","J","L","Z","S"]});
+    let engine = || Engine::with_options(1, 200_000, &["--batches-per-move", "6"]);
+    let mut a = engine();
+    let mut b = engine();
+    a.send(start.clone());
+    let first = a.suggest();
+    assert!(!first["moves"].as_array().unwrap().is_empty());
+    assert_eq!(first["move_info"]["search"]["batches"], 6);
+    a.send(json!({"type":"stop"}));
+    assert_eq!(first, a.suggest());
+    b.send(start);
+    assert_eq!(first, b.suggest());
 }
 
 #[test]

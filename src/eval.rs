@@ -8,6 +8,7 @@
 use crate::board::{Board, LockResult, Piece, PieceKind, TSpin};
 use serde::{Deserialize, Serialize};
 use std::ops::{Add, Div, Mul};
+use std::path::Path;
 
 /// Rust's fixed array replaces the original unsafe ten-integer `int10` struct.
 pub type Int10 = [i32; 10];
@@ -122,6 +123,7 @@ impl Div<i32> for Reward {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Weights {
     pub clear1: i32,
     pub clear2: i32,
@@ -167,6 +169,31 @@ pub struct Weights {
 }
 
 impl Weights {
+    pub fn load(path: &Path) -> Result<Self, String> {
+        let load = || -> Result<Self, String> {
+            let raw = std::fs::read(path).map_err(|error| error.to_string())?;
+            let weights: Self = serde_json::from_slice(&raw).map_err(|error| error.to_string())?;
+            // Bound loaded coefficients so large features such as squared
+            // cavity counts do not overflow the integer evaluator.
+            let values = serde_json::to_value(weights).map_err(|error| error.to_string())?;
+            for (name, value) in values.as_object().unwrap() {
+                let limit = if name == "perfect" { 60_000 } else { 10_000 };
+                if value
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .chain(std::iter::once(value))
+                    .filter_map(serde_json::Value::as_i64)
+                    .any(|number| number.abs() > limit)
+                {
+                    return Err(format!("{name} must be within ±{limit}"));
+                }
+            }
+            Ok(weights)
+        };
+        load().map_err(|error| format!("{}: {error}", path.display()))
+    }
+
     pub const fn zeroed() -> Self {
         Self {
             clear1: 0,

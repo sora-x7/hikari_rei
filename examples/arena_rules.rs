@@ -1,7 +1,7 @@
 //! Shared Hikari geometry, input cost and lock rules for the development TBP arena.
 use hikari_rei::{
     board::{Board, PieceKind},
-    movegen::find_path,
+    movegen::path::find_arena_path,
     protocol::from_tbp,
 };
 use serde_json::{Value, json};
@@ -16,26 +16,14 @@ fn handle(v: Value) -> Result<Value, String> {
         );
     }
     let requested = from_tbp(&v["move"])?;
-    // Mirai retains one representative for physically equivalent non-T rotations.
-    // Preserve the original wire move for the bot, and replay its identical cells.
-    let mut cells = requested.cells();
-    cells.sort_unstable();
-    let p = hikari_rei::movegen::generate(&b, requested.kind)
-        .into_iter()
-        .find(|placement| {
-            let mut candidate = placement.piece.cells();
-            candidate.sort_unstable();
-            candidate == cells && placement.piece.tspin() == requested.tspin()
-        })
-        .ok_or("unreachable physical placement under shared SRS/input rules")?
-        .piece;
-    let hold = p.kind != q[0];
+    let hold = requested.kind != q[0];
     let consumed = if hold && b.hold.is_none() { 2 } else { 1 };
-    if hold && p.kind != b.hold.unwrap_or(q[1]) {
+    if hold && Some(requested.kind) != b.hold.or_else(|| q.get(1).copied()) {
         return Err("piece is neither active nor hold".into());
     }
-    let path =
-        find_path(&b, p, hold).ok_or("unreachable placement under shared SRS/input rules")?;
+    let path = find_arena_path(&b, requested, hold)
+        .ok_or("unreachable physical placement under shared SRS/input rules")?;
+    let p = path.result.ok_or("placement path has no piece")?;
     if b.collides(p) || !b.collides(p.shifted(0, -1)) {
         return Err("placement is not grounded".into());
     }
@@ -107,5 +95,79 @@ mod tests {
             "move":{"location":{"type":"O","orientation":"north","x":0,"y":0},"spin":"none"}}))
             .is_err()
         );
+    }
+
+    #[test]
+    fn external_tucks_beyond_mirai_cost_limit_can_be_planned() {
+        use hikari_rei::movegen::{Instruction, Path, generate};
+
+        for (rows, queue, hold, kind, x, y) in [
+            (
+                &[767, 767, 1021, 1016, 12, 24][..],
+                ["L", "J", "Z", "S", "T", "I"],
+                PieceKind::T,
+                "L",
+                5,
+                4,
+            ),
+            (
+                &[974, 920],
+                ["L", "I", "J", "O", "S", "Z"],
+                PieceKind::S,
+                "S",
+                5,
+                0,
+            ),
+            (
+                &[1022, 991, 527, 776],
+                ["Z", "O", "J", "I", "S", "J"],
+                PieceKind::T,
+                "Z",
+                7,
+                2,
+            ),
+        ] {
+            let mut b = Board {
+                hold: Some(hold),
+                ..Board::default()
+            };
+            b.rows[..rows.len()].copy_from_slice(rows);
+            let mv =
+                json!({"location":{"type":kind,"orientation":"north","x":x,"y":y},"spin":"none"});
+            let piece = from_tbp(&mv).unwrap();
+            assert!(
+                !generate(&b, piece.kind)
+                    .iter()
+                    .any(|p| p.piece.cells() == piece.cells())
+            );
+            let result = handle(json!({"board":b,"queue":queue,"move":mv})).unwrap();
+            let path: Path = serde_json::from_value(result["path"].clone()).unwrap();
+            assert_eq!(path.hold, kind != queue[0]);
+            assert!(path.time >= 20);
+            let mut current = b.spawn(piece.kind).unwrap();
+            let mut previous = Instruction::None;
+            let mut time = 0;
+            for instruction in path.instructions {
+                let from = current;
+                current = match instruction {
+                    Instruction::Left => current.shifted(-1, 0),
+                    Instruction::Right => current.shifted(1, 0),
+                    Instruction::Cw => b.rotate(current, true).unwrap(),
+                    Instruction::Ccw => b.rotate(current, false).unwrap(),
+                    Instruction::SonicDrop => b.sonic_drop(current).unwrap(),
+                    Instruction::None => unreachable!(),
+                };
+                assert!(!b.collides(current));
+                time += if instruction == Instruction::SonicDrop {
+                    2 * i32::from(from.y - current.y)
+                } else {
+                    1
+                };
+                time += i32::from(previous == instruction);
+                previous = instruction;
+            }
+            assert_eq!(time, path.time);
+            assert_eq!(b.sonic_drop(current).unwrap().cells(), piece.cells());
+        }
     }
 }

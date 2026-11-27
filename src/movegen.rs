@@ -159,6 +159,7 @@ impl Queue {
 
 struct Mirai<'a> {
     board: &'a Board,
+    non_t_cost_limit: i32,
     tree: HashMap<Piece, Step>,
     next: Queue,
     locked: Vec<(Piece, StepRef)>,
@@ -173,6 +174,7 @@ impl<'a> Mirai<'a> {
     fn new(board: &'a Board) -> Self {
         Self {
             board,
+            non_t_cost_limit: 20,
             tree: HashMap::with_capacity(500),
             next: Queue(Vec::with_capacity(500)),
             locked: Vec::with_capacity(100),
@@ -337,7 +339,9 @@ impl<'a> Mirai<'a> {
         if let std::collections::hash_map::Entry::Vacant(entry) = self.tree.entry(result) {
             entry.insert(step);
             // The depth-16 state is stored for reconstruction but never expanded.
-            if step.depth < MAX_INSTRUCTIONS && (result.kind == PieceKind::T || step.cost < 20) {
+            if step.depth < MAX_INSTRUCTIONS
+                && (result.kind == PieceKind::T || step.cost < self.non_t_cost_limit)
+            {
                 self.next.push(StepRef {
                     piece: result,
                     cost: step.cost,
@@ -387,6 +391,30 @@ pub mod path {
         let mut mirai = Mirai::new(board);
         mirai.generate(spawned);
         mirai.rebuild(piece, hold)
+    }
+
+    /// Resolve an arena placement by cells and spin. Other engines may find a
+    /// tuck beyond Hikari's normal non-T input-cost cutoff.
+    pub fn find_arena_path(board: &Board, piece: Piece, hold: bool) -> Option<Path> {
+        fn resolve(mirai: &Mirai<'_>, piece: Piece, hold: bool) -> Option<Path> {
+            let cells = piece.cells();
+            // Piece::cells() is ordered by row and column.
+            let &(target, _) = mirai
+                .locked
+                .iter()
+                .find(|(target, _)| target.cells() == cells && target.tspin() == piece.tspin())?;
+            mirai.rebuild(target, hold)
+        }
+
+        let spawned = board.spawn(piece.kind)?;
+        let mut mirai = Mirai::new(board);
+        mirai.generate(spawned);
+        resolve(&mirai, piece, hold).or_else(|| {
+            let mut mirai = Mirai::new(board);
+            mirai.non_t_cost_limit = i32::MAX;
+            mirai.generate_full(spawned);
+            resolve(&mirai, piece, hold)
+        })
     }
 }
 

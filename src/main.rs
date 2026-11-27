@@ -5,6 +5,7 @@ use hikari_rei::movegen::find_path;
 use hikari_rei::protocol;
 use hikari_rei::search::{Config, Search};
 use serde_json::{Value, json};
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -14,6 +15,9 @@ use std::time::{Duration, Instant};
     about = "Original Hikari's board, evaluator and retained DAG in Rust"
 )]
 struct Cli {
+    /// Load a complete evaluation weight profile from JSON.
+    #[arg(long, global = true)]
+    weights: Option<PathBuf>,
     #[command(subcommand)]
     command: Command,
 }
@@ -61,7 +65,15 @@ enum Command {
     Tbp {
         #[command(flatten)]
         options: Options,
+        /// Use this many synchronous search batches per suggestion instead of pondering.
+        #[arg(long)]
+        batches_per_move: Option<NonZeroUsize>,
+        /// Leaf selections per synchronous batch.
+        #[arg(long, requires = "batches_per_move")]
+        batch_size: Option<NonZeroUsize>,
     },
+    /// Print the original built-in weight profile as JSON.
+    DefaultWeights,
     /// Search one position and print actual unique nodes, edges and depth.
     Bench {
         #[command(flatten)]
@@ -111,15 +123,45 @@ fn main() {
 }
 
 fn run() -> Result<(), String> {
-    match Cli::parse().command {
-        Command::Tbp { options } => protocol::run_tbp(options.config(), Weights::default()),
+    let Cli { command, weights } = Cli::parse();
+    let weights = match weights {
+        Some(path) => Weights::load(&path)?,
+        None => Weights::default(),
+    };
+    match command {
+        Command::DefaultWeights => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&Weights::default()).unwrap()
+            );
+            Ok(())
+        }
+        Command::Tbp {
+            options,
+            batches_per_move,
+            batch_size,
+        } => {
+            let mut config = options.config();
+            if let Some(batches) = batches_per_move {
+                config.batch_size = batch_size.map_or(16, NonZeroUsize::get);
+                protocol::run_tbp_batched(config, weights, batches)
+            } else {
+                protocol::run_tbp(config, weights)
+            }
+        }
         Command::Ultra {
             options,
             seconds,
             countdown_ms,
             output,
         } => {
-            let summary = hikari_rei::ultra::run(options.config(), seconds, countdown_ms, &output)?;
+            let summary = hikari_rei::ultra::run_with_weights(
+                options.config(),
+                weights,
+                seconds,
+                countdown_ms,
+                &output,
+            )?;
             println!("{summary}");
             Ok(())
         }
@@ -148,7 +190,7 @@ fn run() -> Result<(), String> {
                         .collect(),
                 )
             };
-            let mut search = Search::new(config.clone(), Weights::default())?;
+            let mut search = Search::new(config.clone(), weights)?;
             search.start(board, queue);
             let start = Instant::now();
             if reference_batch_size.is_some() {
@@ -182,7 +224,7 @@ fn run() -> Result<(), String> {
             output,
         } => {
             let mut random = SevenBag::new(options.seed);
-            let mut search = Search::new(options.config(), Weights::default())?;
+            let mut search = Search::new(options.config(), weights)?;
             let queue = (0..12).map(|_| random.draw()).collect();
             search.start(Board::default(), queue);
             search.think(Duration::from_millis(countdown_ms));
