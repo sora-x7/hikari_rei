@@ -54,7 +54,7 @@ jobs:
             --hikari "$RUNNER_TEMP/target-pr/release/hikari_rei" \
             --main "$RUNNER_TEMP/target-main/release/hikari_rei" \
             --rules "$RUNNER_TEMP/target-main/release/examples/arena_rules" \
-            --seed "$((FIRST_SEED + SHARD * 2))" --games 4 \
+            --seed "$((FIRST_SEED + SHARD * 2))" --games 4 --jobs 1 --seconds 180 \
             --output "$RUNNER_TEMP/hikari-versus"
 
       - name: Upload match results

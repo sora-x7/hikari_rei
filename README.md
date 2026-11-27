@@ -62,7 +62,7 @@ target/release/hikari_rei tbp --threads 1
 
 生成したリプレイ・ベンチマーク結果・ログは、Git管理外の `runs/` に保存します。リポジトリの文書には恒久的な仕様・設計・使い方を記載します。
 
-`tools/versus.py` は2つのTBP実行ファイルを実時間で対戦させます。`cargo build --release --example arena_rules` で共通の判定プロセスを用意し、`--hikari`・`--cold-clear`・`--rules` に各実行ファイル、`--output` に新しい保存先を指定します。既定は両者1ワーカー、6個の公開ミノ、3秒カウントダウン、60Hz・最大180秒を4試合です。2つの開発用シードを使い、同じシードで左右を交代します。
+`tools/versus.py` は2つのTBP実行ファイルを対戦させます。`cargo build --release --example arena_rules` で共通の判定プロセスを用意し、`--hikari`・`--cold-clear`・`--rules` に各実行ファイル、`--output` に新しい保存先を指定します。既定は片側1ワーカー、等速、時間制限なし、最大6試合並列です。2つの開発用シードで左右を交代し、計4試合を行います。
 
 `main` 向けのPRを作成・更新・再オープンすると、GitHub Actionsの `PR versus main` がPRの先端コミットとその時点の `main` をリリースビルドし、`main` の判定プロセスで対戦させます。CIでは固定の20シードを使い、各シードで左右を交代して計40試合を10ジョブで並行実行します。1試合の結果が変わった場合の勝率差は最大2.5ポイント、1シードの両試合が変わった場合は最大5ポイントです。Actionsの実行サマリーに両コミットと勝敗・引き分け数、PR側の勝率（勝ち数 ÷ 引き分けを含む全試合数）を表示し、全40試合の `summary.json` とジョブごとの対戦ログを成果物に保存します。ローカルでHikari同士を対戦させる場合は、比較対象の実行ファイルを `--main` に指定します。
 
@@ -72,4 +72,46 @@ PR側が負け越した場合、結果を保存した後にワークフローを
 
 対戦中にHikariが盤面と公開queueの一致した状態で探索上の生存不能を報告した場合、その側の投了として記録します。
 
+Cold Clear 2との対戦では、両者が生存したまま時間切れになると引き分けです。合法手がある盤面でCold Clear 2が空の提案を返した場合は、最初の要求から3秒を上限に同じ盤面で再要求します。
+
+`--speed 8` でゲームを8倍速にできます。入力、ライン消去、お邪魔の待ちはゲーム内時間に従い、両エンジンが1手に使える実時間も短くなります。`--games 32` で試合数、`--jobs` で並列数を変更できます。時間を区切る場合は `--seconds 180` のようにゲーム内の秒数を指定します。
+
 対戦にはHikariの24行盤面・操作コスト・攻撃量を共通で使います。出現待ちは3フレーム、ライン消去待ちは38フレーム。お邪魔は60フレーム後に到着し、攻撃で先着順に相殺、消去しなかった着地で最大8行上昇します。上昇時は両エンジンへ `stop`・`start` を送り、盤面・hold・combo・B2B・公開queue・bagを再同期します。各配置は共通の配置生成で到達確認し、同じ4セルを占める非Tミノの回転は同値として扱います。通信・到達判定の不一致は対戦エラーとして停止し、勝敗に数えません。着地ログ、TBP通信、バイナリのハッシュを保存します。予約シードを使う正式評価とは別の開発用対戦です。
+
+### 自己対戦で評価重みを学習
+
+`--weights FILE` で評価重みのJSONを指定できます。テンプレートは `hikari_rei default-weights` で取得できます。`tools/train_weights.py` は評価で使う整数の重みを交叉・突然変異し、元の重みと同世代の候補に対して自己対戦させます。各シードで左右を交代し、元の重みに対する成績と候補同士の成績から親を選びます。学習用シードは世代ごとに変わります。同じ検証シードで元の重みに対する勝率が50%を超え、現時点の最良候補の成績を超えた候補を `best.json` に保存します。
+
+1ワーカーの連続探索用に学習したプロファイルは `weights/selfplay-1worker.json` です。学習時の評価器で未使用の32シードを左右交代で対戦し、当時の既定重みに対して41勝23敗でした。
+
+```sh
+target/release/hikari_rei tbp --threads 1 --max-nodes 12000000 \
+  --weights weights/selfplay-1worker.json
+```
+
+```sh
+cargo build --release --offline --bin hikari_rei --example arena_rules
+python3 tools/train_weights.py train --output runs/weight-training --generations 10
+target/release/hikari_rei tbp --threads 1 --weights runs/weight-training/best.json
+
+python3 tools/train_weights.py evaluate --output runs/weight-evaluation \
+  --candidate runs/weight-training/best.json --baseline runs/weight-training/baseline.json \
+  --pairs 20 --batches-per-move 32 --seconds 120
+```
+
+学習は探索バッチ数を揃え、ゲーム内のフレームだけを進めて対戦します。`--until 2026-11-26T12:00:00+09:00` のようにタイムゾーン付きの終了時刻も指定できます。同じ出力先、学習設定、実行ファイルを指定すると最後に完了した世代から再開します。`evaluate` は学習・候補選定と重ならないシード範囲を使います。通常の連続探索で測る場合は `evaluate` に `--realtime --jobs 2` を追加します。`tools/versus.py` でも `--hikari-weights` と `--main-weights` を指定できます。
+
+`train` に `--validation-high-batches` を指定すると、検証シードを2種類の探索量で対戦させます。`--validation-realtime` を指定すると、固定探索量で候補を絞った後、通常の連続探索で最良候補を選びます。`--initial-weights` は既存の学習済み重みを新しい学習の初期候補として使います。
+
+候補の親選びに使う対戦も連続探索で実行する場合は、`--realtime-fitness --validation-realtime` を指定します。`--threads` は片側のワーカー数、`--jobs` と `--validation-jobs` は学習・検証でそれぞれ同時に進める試合数、`--max-nodes` は片側の探索グラフに保持できるノード数です。連続探索では、着手要求間の生成候補数・展開葉数と、着手時点でグラフに残っていたノード数を対戦結果に記録します。
+
+学習ログを `train.log` に保存すると、ローカルのダッシュボードで勝率・探索量・世代ごとの家系図を確認できます。
+
+```sh
+mkdir -p runs/weight-training
+python3 -u tools/train_weights.py train --output runs/weight-training --generations 10 \
+  >> runs/weight-training/train.log 2>&1
+
+# 別のターミナルから実行。起動時にブラウザで開くURLを表示
+python3 tools/serve_weight_progress.py --run runs/weight-training
+```
